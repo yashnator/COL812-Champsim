@@ -39,7 +39,8 @@ CACHE::CACHE(CACHE&& other)
 
       cpu(other.cpu), NAME(std::move(other.NAME)), NUM_SET(other.NUM_SET), NUM_WAY(other.NUM_WAY), MSHR_SIZE(other.MSHR_SIZE), PQ_SIZE(other.PQ_SIZE),
       HIT_LATENCY(other.HIT_LATENCY), FILL_LATENCY(other.FILL_LATENCY), OFFSET_BITS(other.OFFSET_BITS), block(std::move(other.block)), MAX_TAG(other.MAX_TAG),
-      MAX_FILL(other.MAX_FILL), prefetch_as_load(other.prefetch_as_load), match_offset_bits(other.match_offset_bits), virtual_prefetch(other.virtual_prefetch),
+      MAX_FILL(other.MAX_FILL), PORTS(other.PORTS), prefetch_as_load(other.prefetch_as_load), match_offset_bits(other.match_offset_bits),
+      virtual_prefetch(other.virtual_prefetch),
       pref_activate_mask(std::move(other.pref_activate_mask)),
 
       sim_stats(std::move(other.sim_stats)), roi_stats(std::move(other.roi_stats)),
@@ -75,6 +76,7 @@ auto CACHE::operator=(CACHE&& other) -> CACHE&
   this->block = std::move(other.block);
   this->MAX_TAG = other.MAX_TAG;
   this->MAX_FILL = other.MAX_FILL;
+  this->PORTS = other.PORTS;
   this->prefetch_as_load = other.prefetch_as_load;
   this->match_offset_bits = other.match_offset_bits;
   this->virtual_prefetch = other.virtual_prefetch;
@@ -439,14 +441,26 @@ long CACHE::operate()
     lower_translate->returned.clear();
   }
 
+  champsim::bandwidth port_bandwidth{PORTS};
+  long fill_port_usage{0};
+
   // Perform fills
-  champsim::bandwidth fill_bw{MAX_FILL};
-  for (auto q : {std::ref(MSHR), std::ref(inflight_writes)}) {
-    auto [fill_begin, fill_end] = champsim::get_span_p(std::cbegin(q.get()), std::cend(q.get()), fill_bw,
-                                                       [time = current_time](const auto& x) { return x.data_promise.is_ready_at(time); });
-    auto complete_end = std::find_if_not(fill_begin, fill_end, [this](const auto& x) { return this->handle_fill(x); });
-    fill_bw.consume(std::distance(fill_begin, complete_end));
-    q.get().erase(fill_begin, complete_end);
+  if (auto ports_available = port_bandwidth.amount_remaining(); ports_available > 0) {
+    auto fill_limit = std::min(champsim::to_underlying(MAX_FILL), ports_available);
+    if (fill_limit > 0) {
+      champsim::bandwidth fill_bw{static_cast<champsim::bandwidth::maximum_type>(fill_limit)};
+      for (auto q : {std::ref(MSHR), std::ref(inflight_writes)}) {
+        auto [fill_begin, fill_end] = champsim::get_span_p(std::cbegin(q.get()), std::cend(q.get()), fill_bw,
+                                                           [time = current_time](const auto& x) { return x.data_promise.is_ready_at(time); });
+        auto complete_end = std::find_if_not(fill_begin, fill_end, [this](const auto& x) { return this->handle_fill(x); });
+        fill_bw.consume(std::distance(fill_begin, complete_end));
+        q.get().erase(fill_begin, complete_end);
+      }
+      fill_port_usage = fill_bw.amount_consumed();
+      if (fill_port_usage > 0) {
+        port_bandwidth.consume(fill_port_usage);
+      }
+    }
   }
 
   // Initiate tag checks
@@ -497,32 +511,42 @@ long CACHE::operate()
   progress += std::distance(last_not_missed, std::end(inflight_tag_check));
   inflight_tag_check.erase(last_not_missed, std::end(inflight_tag_check));
 
-  // Perform tag checks
-  auto do_handle_miss = [this](const auto& pkt) {
-    if (pkt.type == access_type::WRITE && !this->match_offset_bits) {
-      return this->handle_write(pkt); // Treat writes (that is, writebacks) like fills
+  long tag_port_usage{0};
+  if (auto ports_available = port_bandwidth.amount_remaining(); ports_available > 0) {
+    auto do_handle_miss = [this](const auto& pkt) {
+      if (pkt.type == access_type::WRITE && !this->match_offset_bits) {
+        return this->handle_write(pkt); // Treat writes (that is, writebacks) like fills
+      }
+      return this->handle_miss(pkt); // Treat writes (that is, stores) like reads
+    };
+
+    auto tag_limit = std::min(champsim::to_underlying(MAX_TAG), ports_available);
+    if (tag_limit > 0) {
+      champsim::bandwidth tag_check_bw{static_cast<champsim::bandwidth::maximum_type>(tag_limit)};
+      auto [tag_check_ready_begin, tag_check_ready_end] =
+          champsim::get_span_p(std::begin(inflight_tag_check), std::end(inflight_tag_check), tag_check_bw,
+                               [is_ready, is_translated](const auto& pkt) { return is_ready(pkt) && is_translated(pkt); });
+      auto hits_end = std::stable_partition(tag_check_ready_begin, tag_check_ready_end, [this](const auto& pkt) { return this->try_hit(pkt); });
+      auto finish_tag_check_end = std::stable_partition(hits_end, tag_check_ready_end, do_handle_miss);
+      tag_check_bw.consume(std::distance(tag_check_ready_begin, finish_tag_check_end));
+      inflight_tag_check.erase(tag_check_ready_begin, finish_tag_check_end);
+      tag_port_usage = tag_check_bw.amount_consumed();
+      if (tag_port_usage > 0) {
+        port_bandwidth.consume(tag_port_usage);
+      }
     }
-    return this->handle_miss(pkt); // Treat writes (that is, stores) like reads
-  };
-  champsim::bandwidth tag_check_bw{MAX_TAG};
-  auto [tag_check_ready_begin, tag_check_ready_end] =
-      champsim::get_span_p(std::begin(inflight_tag_check), std::end(inflight_tag_check), tag_check_bw,
-                           [is_ready, is_translated](const auto& pkt) { return is_ready(pkt) && is_translated(pkt); });
-  auto hits_end = std::stable_partition(tag_check_ready_begin, tag_check_ready_end, [this](const auto& pkt) { return this->try_hit(pkt); });
-  auto finish_tag_check_end = std::stable_partition(hits_end, tag_check_ready_end, do_handle_miss);
-  tag_check_bw.consume(std::distance(tag_check_ready_begin, finish_tag_check_end));
-  inflight_tag_check.erase(tag_check_ready_begin, finish_tag_check_end);
+  }
 
   impl_prefetcher_cycle_operate();
 
   if constexpr (champsim::debug_print) {
     fmt::print("[{}] {} cycle completed: {} tags checked: {} remaining: {} stash consumed: {} remaining: {} channel consumed: {} pq consumed {} unused consume "
                "bw {}\n",
-               NAME, __func__, current_time.time_since_epoch() / clock_period, tag_check_bw.amount_consumed(), std::size(inflight_tag_check),
-               stash_bandwidth_consumed, std::size(translation_stash), channels_bandwidth_consumed, pq_bandwidth_consumed, initiate_tag_bw.amount_remaining());
+               NAME, __func__, current_time.time_since_epoch() / clock_period, tag_port_usage, std::size(inflight_tag_check), stash_bandwidth_consumed,
+               std::size(translation_stash), channels_bandwidth_consumed, pq_bandwidth_consumed, initiate_tag_bw.amount_remaining());
   }
 
-  return progress + fill_bw.amount_consumed() + initiate_tag_bw.amount_consumed() + tag_check_bw.amount_consumed();
+  return progress + fill_port_usage + initiate_tag_bw.amount_consumed() + tag_port_usage;
 }
 
 // LCOV_EXCL_START exclude deprecated function

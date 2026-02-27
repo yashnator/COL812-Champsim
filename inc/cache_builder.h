@@ -53,6 +53,7 @@ struct cache_builder_base {
   std::optional<uint64_t> m_latency{};
   std::optional<champsim::bandwidth::maximum_type> m_max_tag{};
   std::optional<champsim::bandwidth::maximum_type> m_max_fill{};
+  std::optional<champsim::bandwidth::maximum_type> m_port_count{};
   champsim::data::bits m_offset_bits{LOG2_BLOCK_SIZE};
   bool m_pref_load{};
   bool m_wq_full_addr{};
@@ -84,6 +85,7 @@ class cache_builder : public detail::cache_builder_base
   uint32_t get_num_mshrs() const;
   champsim::bandwidth::maximum_type get_tag_bandwidth() const;
   champsim::bandwidth::maximum_type get_fill_bandwidth() const;
+  champsim::bandwidth::maximum_type get_port_count() const;
   uint64_t get_hit_latency() const;
   uint64_t get_fill_latency() const;
   uint64_t get_total_latency() const;
@@ -171,6 +173,11 @@ public:
    * Specify the bandwidth of the cache fill.
    */
   self_type& fill_bandwidth(champsim::bandwidth::maximum_type max_write_);
+
+  /**
+   * Specify the number of data ports available to the cache per cycle.
+   */
+  self_type& port_count(champsim::bandwidth::maximum_type port_count_);
 
   /**
    * Specify the number of bits to be used as a block offset.
@@ -288,6 +295,14 @@ template <typename P, typename R>
 auto champsim::cache_builder<P, R>::get_fill_bandwidth() const -> champsim::bandwidth::maximum_type
 {
   return m_max_fill.value_or(get_tag_bandwidth());
+}
+
+template <typename P, typename R>
+auto champsim::cache_builder<P, R>::get_port_count() const -> champsim::bandwidth::maximum_type
+{
+  auto default_ports = std::max(get_tag_bandwidth(), get_fill_bandwidth());
+  auto specified_ports = m_port_count.value_or(default_ports);
+  return std::max(specified_ports, champsim::bandwidth::maximum_type{1});
 }
 
 template <typename P, typename R>
@@ -427,6 +442,13 @@ template <typename P, typename R>
 auto champsim::cache_builder<P, R>::fill_bandwidth(champsim::bandwidth::maximum_type max_write_) -> self_type&
 {
   m_max_fill = max_write_;
+  return *this;
+}
+
+template <typename P, typename R>
+auto champsim::cache_builder<P, R>::port_count(champsim::bandwidth::maximum_type port_count_) -> self_type&
+{
+  m_port_count = port_count_;
   return *this;
 }
 
