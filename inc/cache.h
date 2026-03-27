@@ -132,6 +132,7 @@ private:
   std::pair<set_type::iterator, set_type::iterator> get_set_span(champsim::address address);
   [[nodiscard]] std::pair<set_type::const_iterator, set_type::const_iterator> get_set_span(champsim::address address) const;
   [[nodiscard]] long get_set_index(champsim::address address) const;
+  [[nodiscard]] std::size_t get_bank(champsim::address address) const;
 
   template <typename T>
   bool should_activate_prefetcher(const T& pkt) const;
@@ -156,7 +157,7 @@ public:
 
   uint32_t cpu = 0;
   std::string NAME;
-  uint32_t NUM_SET, NUM_WAY, MSHR_SIZE;
+  uint32_t NUM_SET, NUM_WAY, MSHR_SIZE, NUM_BANKS;
   std::size_t PQ_SIZE;
   champsim::chrono::clock::duration HIT_LATENCY;
   champsim::chrono::clock::duration FILL_LATENCY;
@@ -179,10 +180,10 @@ public:
   std::deque<mshr_type> MSHR;
   std::deque<mshr_type> inflight_writes;
 
-  champsim::chrono::clock::time_point next_rq_send_time{};
-  champsim::chrono::clock::time_point next_wq_send_time{};
-  champsim::chrono::clock::time_point next_pq_send_time{};
-  champsim::chrono::clock::time_point next_return_recv_time{};
+  std::vector<champsim::chrono::clock::time_point> next_rq_send_time;
+  std::vector<champsim::chrono::clock::time_point> next_wq_send_time;
+  std::vector<champsim::chrono::clock::time_point> next_pq_send_time;
+  std::vector<champsim::chrono::clock::time_point> next_return_recv_time;
 
   long operate() final;
   void initialize() final;
@@ -327,12 +328,14 @@ public:
   template <typename... Ps, typename... Rs>
   explicit CACHE(champsim::cache_builder<champsim::cache_builder_module_type_holder<Ps...>, champsim::cache_builder_module_type_holder<Rs...>> b)
       : champsim::operable(b.m_clock_period), upper_levels(b.m_uls), lower_level(b.m_ll), lower_translate(b.m_lt), NAME(b.m_name), NUM_SET(b.get_num_sets()),
-        NUM_WAY(b.get_num_ways()), MSHR_SIZE(b.get_num_mshrs()), PQ_SIZE(b.m_pq_size), HIT_LATENCY(b.get_hit_latency() * b.m_clock_period),
+        NUM_WAY(b.get_num_ways()), MSHR_SIZE(b.get_num_mshrs()), NUM_BANKS(b.get_num_banks()), PQ_SIZE(b.m_pq_size),
+        HIT_LATENCY(b.get_hit_latency() * b.m_clock_period),
         FILL_LATENCY(b.get_fill_latency() * b.m_clock_period), RQ_XFER_LATENCY(b.m_rq_xfer_cycles * b.m_clock_period),
         WQ_XFER_LATENCY(b.m_wq_xfer_cycles * b.m_clock_period), PQ_XFER_LATENCY(b.m_pq_xfer_cycles * b.m_clock_period),
         RETURN_XFER_LATENCY(b.m_return_xfer_cycles * b.m_clock_period), OFFSET_BITS(b.m_offset_bits), MAX_TAG(b.get_tag_bandwidth()),
         MAX_FILL(b.get_fill_bandwidth()),
         prefetch_as_load(b.m_pref_load), match_offset_bits(b.m_wq_full_addr), virtual_prefetch(b.m_va_pref), pref_activate_mask(b.m_pref_act_mask),
+        next_rq_send_time(NUM_BANKS), next_wq_send_time(NUM_BANKS), next_pq_send_time(NUM_BANKS), next_return_recv_time(NUM_BANKS),
         pref_module_pimpl(std::make_unique<prefetcher_module_model<Ps...>>(this)), repl_module_pimpl(std::make_unique<replacement_module_model<Rs...>>(this))
   {
   }

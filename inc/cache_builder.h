@@ -56,6 +56,7 @@ struct cache_builder_base {
   uint64_t m_wq_xfer_cycles{1};
   uint64_t m_pq_xfer_cycles{1};
   uint64_t m_return_xfer_cycles{1};
+  uint32_t m_banks{1};
   std::optional<champsim::bandwidth::maximum_type> m_max_tag{};
   std::optional<champsim::bandwidth::maximum_type> m_max_fill{};
   champsim::data::bits m_offset_bits{LOG2_BLOCK_SIZE};
@@ -87,6 +88,7 @@ class cache_builder : public detail::cache_builder_base
   uint32_t get_num_sets() const;
   uint32_t get_num_ways() const;
   uint32_t get_num_mshrs() const;
+  uint32_t get_num_banks() const;
   champsim::bandwidth::maximum_type get_tag_bandwidth() const;
   champsim::bandwidth::maximum_type get_fill_bandwidth() const;
   uint64_t get_hit_latency() const;
@@ -198,6 +200,11 @@ public:
   self_type& return_transfer_cycles(uint64_t cycles_);
 
   /**
+   * Specify the number of independent cache banks used for transfer scheduling.
+   */
+  self_type& banks(uint32_t banks_);
+
+  /**
    * Specify the number of bits to be used as a block offset.
    */
   self_type& offset_bits(champsim::data::bits offset_bits_);
@@ -301,6 +308,12 @@ auto champsim::cache_builder<P, R>::get_num_mshrs() const -> uint32_t
   auto default_count = (get_num_sets() * get_fill_latency() * static_cast<unsigned long>(champsim::to_underlying(get_fill_bandwidth())))
                        >> 4; // fill bandwidth should not be greater than 2^63
   return std::max(m_mshr_size.value_or(default_count), 1u);
+}
+
+template <typename P, typename R>
+auto champsim::cache_builder<P, R>::get_num_banks() const -> uint32_t
+{
+  return std::max(m_banks, uint32_t{1});
 }
 
 template <typename P, typename R>
@@ -480,6 +493,13 @@ template <typename P, typename R>
 auto champsim::cache_builder<P, R>::return_transfer_cycles(uint64_t cycles_) -> self_type&
 {
   m_return_xfer_cycles = std::max(cycles_, uint64_t{1});
+  return *this;
+}
+
+template <typename P, typename R>
+auto champsim::cache_builder<P, R>::banks(uint32_t banks_) -> self_type&
+{
+  m_banks = std::max(banks_, uint32_t{1});
   return *this;
 }
 

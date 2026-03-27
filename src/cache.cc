@@ -37,10 +37,14 @@ CACHE::CACHE(CACHE&& other)
 
       upper_levels(std::move(other.upper_levels)), lower_level(std::move(other.lower_level)), lower_translate(std::move(other.lower_translate)),
 
-      cpu(other.cpu), NAME(std::move(other.NAME)), NUM_SET(other.NUM_SET), NUM_WAY(other.NUM_WAY), MSHR_SIZE(other.MSHR_SIZE), PQ_SIZE(other.PQ_SIZE),
+      cpu(other.cpu), NAME(std::move(other.NAME)), NUM_SET(other.NUM_SET), NUM_WAY(other.NUM_WAY), MSHR_SIZE(other.MSHR_SIZE), NUM_BANKS(other.NUM_BANKS),
+      PQ_SIZE(other.PQ_SIZE),
       HIT_LATENCY(other.HIT_LATENCY), FILL_LATENCY(other.FILL_LATENCY), OFFSET_BITS(other.OFFSET_BITS), block(std::move(other.block)), MAX_TAG(other.MAX_TAG),
       MAX_FILL(other.MAX_FILL), prefetch_as_load(other.prefetch_as_load), match_offset_bits(other.match_offset_bits), virtual_prefetch(other.virtual_prefetch),
       pref_activate_mask(std::move(other.pref_activate_mask)),
+
+      next_rq_send_time(std::move(other.next_rq_send_time)), next_wq_send_time(std::move(other.next_wq_send_time)),
+      next_pq_send_time(std::move(other.next_pq_send_time)), next_return_recv_time(std::move(other.next_return_recv_time)),
 
       sim_stats(std::move(other.sim_stats)), roi_stats(std::move(other.roi_stats)),
 
@@ -66,6 +70,7 @@ auto CACHE::operator=(CACHE&& other) -> CACHE&
   this->NUM_WAY = other.NUM_WAY;
   ;
   this->MSHR_SIZE = other.MSHR_SIZE;
+  this->NUM_BANKS = other.NUM_BANKS;
   ;
   this->PQ_SIZE = other.PQ_SIZE;
   this->HIT_LATENCY = other.HIT_LATENCY;
@@ -79,6 +84,11 @@ auto CACHE::operator=(CACHE&& other) -> CACHE&
   this->match_offset_bits = other.match_offset_bits;
   this->virtual_prefetch = other.virtual_prefetch;
   this->pref_activate_mask = std::move(other.pref_activate_mask);
+
+  this->next_rq_send_time = std::move(other.next_rq_send_time);
+  this->next_wq_send_time = std::move(other.next_wq_send_time);
+  this->next_pq_send_time = std::move(other.next_pq_send_time);
+  this->next_return_recv_time = std::move(other.next_return_recv_time);
 
   this->sim_stats = std::move(other.sim_stats);
   this->roi_stats = std::move(other.roi_stats);
@@ -166,6 +176,11 @@ champsim::address CACHE::module_address(const T& element) const
   return champsim::address{address.slice_upper(match_offset_bits ? champsim::data::bits{} : OFFSET_BITS)};
 }
 
+std::size_t CACHE::get_bank(champsim::address address) const
+{
+  return address.slice_upper(OFFSET_BITS).to<std::size_t>() % NUM_BANKS;
+}
+
 bool CACHE::handle_fill(const mshr_type& fill_mshr)
 {
   cpu = fill_mshr.cpu;
@@ -209,7 +224,8 @@ bool CACHE::handle_fill(const mshr_type& fill_mshr)
                  fill_mshr.data_promise->pf_metadata);
     }
 
-    if (current_time < next_wq_send_time) {
+    const auto bank = get_bank(writeback_packet.address);
+    if (current_time < next_wq_send_time.at(bank)) {
       return false;
     }
 
@@ -217,7 +233,7 @@ bool CACHE::handle_fill(const mshr_type& fill_mshr)
     if (!success) {
       return false;
     }
-    next_wq_send_time = current_time + WQ_XFER_LATENCY;
+    next_wq_send_time.at(bank) = current_time + WQ_XFER_LATENCY;
   }
 
   champsim::address evicting_address{};
@@ -365,10 +381,11 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
     }
 
     const bool send_to_rq = (prefetch_as_load || handle_pkt.type != access_type::PREFETCH);
-    if (send_to_rq && current_time < next_rq_send_time) {
+    const auto bank = get_bank(mshr_pkt.second.address);
+    if (send_to_rq && current_time < next_rq_send_time.at(bank)) {
       return false;
     }
-    if (!send_to_rq && current_time < next_pq_send_time) {
+    if (!send_to_rq && current_time < next_pq_send_time.at(bank)) {
       return false;
     }
 
@@ -379,9 +396,9 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
     }
 
     if (send_to_rq) {
-      next_rq_send_time = current_time + RQ_XFER_LATENCY;
+      next_rq_send_time.at(bank) = current_time + RQ_XFER_LATENCY;
     } else {
-      next_pq_send_time = current_time + PQ_XFER_LATENCY;
+      next_pq_send_time.at(bank) = current_time + PQ_XFER_LATENCY;
     }
 
     // Allocate an MSHR
@@ -456,15 +473,18 @@ long CACHE::operate()
   }
 
   // Finish returns
-  auto return_begin = std::begin(lower_level->returned);
-  auto return_it = return_begin;
-  while (return_it != std::end(lower_level->returned) && current_time >= next_return_recv_time) {
+  for (auto return_it = std::begin(lower_level->returned); return_it != std::end(lower_level->returned);) {
+    const auto bank = get_bank(return_it->address);
+    if (current_time < next_return_recv_time.at(bank)) {
+      ++return_it;
+      continue;
+    }
+
     this->finish_packet(*return_it);
-    next_return_recv_time = current_time + RETURN_XFER_LATENCY;
-    ++return_it;
+    next_return_recv_time.at(bank) = current_time + RETURN_XFER_LATENCY;
+    return_it = lower_level->returned.erase(return_it);
     ++progress;
   }
-  lower_level->returned.erase(return_begin, return_it);
 
   // Finish translations
   if (lower_translate != nullptr) {
