@@ -23,6 +23,7 @@
 #include <limits>
 #include <optional>
 
+#include "bandwidth.h"
 #include "champsim.h"
 #include "channel.h"
 #include "chrono.h"
@@ -51,6 +52,10 @@ struct cache_builder_base {
   std::optional<uint64_t> m_hit_lat{};
   std::optional<uint64_t> m_fill_lat{};
   std::optional<uint64_t> m_latency{};
+  uint64_t m_rq_xfer_cycles{1};
+  uint64_t m_wq_xfer_cycles{1};
+  uint64_t m_pq_xfer_cycles{1};
+  uint64_t m_return_xfer_cycles{1};
   std::optional<champsim::bandwidth::maximum_type> m_max_tag{};
   std::optional<champsim::bandwidth::maximum_type> m_max_fill{};
   champsim::data::bits m_offset_bits{LOG2_BLOCK_SIZE};
@@ -171,6 +176,26 @@ public:
    * Specify the bandwidth of the cache fill.
    */
   self_type& fill_bandwidth(champsim::bandwidth::maximum_type max_write_);
+
+  /**
+   * Specify the minimum cycle spacing between successive sends on the lower RQ path.
+   */
+  self_type& rq_transfer_cycles(uint64_t cycles_);
+
+  /**
+   * Specify the minimum cycle spacing between successive sends on the lower WQ path.
+   */
+  self_type& wq_transfer_cycles(uint64_t cycles_);
+
+  /**
+   * Specify the minimum cycle spacing between successive sends on the lower PQ path.
+   */
+  self_type& pq_transfer_cycles(uint64_t cycles_);
+
+  /**
+   * Specify the minimum cycle spacing between successive response receives from the lower level.
+   */
+  self_type& return_transfer_cycles(uint64_t cycles_);
 
   /**
    * Specify the number of bits to be used as a block offset.
@@ -427,6 +452,34 @@ template <typename P, typename R>
 auto champsim::cache_builder<P, R>::fill_bandwidth(champsim::bandwidth::maximum_type max_write_) -> self_type&
 {
   m_max_fill = max_write_;
+  return *this;
+}
+
+template <typename P, typename R>
+auto champsim::cache_builder<P, R>::rq_transfer_cycles(uint64_t cycles_) -> self_type&
+{
+  m_rq_xfer_cycles = std::max(cycles_, uint64_t{1});
+  return *this;
+}
+
+template <typename P, typename R>
+auto champsim::cache_builder<P, R>::wq_transfer_cycles(uint64_t cycles_) -> self_type&
+{
+  m_wq_xfer_cycles = std::max(cycles_, uint64_t{1});
+  return *this;
+}
+
+template <typename P, typename R>
+auto champsim::cache_builder<P, R>::pq_transfer_cycles(uint64_t cycles_) -> self_type&
+{
+  m_pq_xfer_cycles = std::max(cycles_, uint64_t{1});
+  return *this;
+}
+
+template <typename P, typename R>
+auto champsim::cache_builder<P, R>::return_transfer_cycles(uint64_t cycles_) -> self_type&
+{
+  m_return_xfer_cycles = std::max(cycles_, uint64_t{1});
   return *this;
 }
 
