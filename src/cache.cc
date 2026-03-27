@@ -170,8 +170,8 @@ bool CACHE::handle_fill(const mshr_type& fill_mshr)
 {
   cpu = fill_mshr.cpu;
 
-  fmt::print("[{}][REQ][SERVICE_FILL] instr_id: {} address: {} v_address: {} type: {} cycle: {}\n", NAME, fill_mshr.instr_id, fill_mshr.address,
-             fill_mshr.v_address, access_type_names.at(champsim::to_underlying(fill_mshr.type)), current_time.time_since_epoch() / clock_period);
+  // fmt::print("[{}][REQ][SERVICE_FILL] instr_id: {} address: {} v_address: {} type: {} cycle: {}\n", NAME, fill_mshr.instr_id, fill_mshr.address,
+  //            fill_mshr.v_address, access_type_names.at(champsim::to_underlying(fill_mshr.type)), current_time.time_since_epoch() / clock_period);
 
   // find victim
   auto [set_begin, set_end] = get_set_span(fill_mshr.address);
@@ -282,8 +282,8 @@ bool CACHE::try_hit(const tag_lookup_type& handle_pkt)
                                 hit);
 
   if (hit) {
-    fmt::print("[{}][REQ][SERVICE_HIT] instr_id: {} address: {} v_address: {} type: {} cycle: {}\n", NAME, handle_pkt.instr_id, handle_pkt.address,
-               handle_pkt.v_address, access_type_names.at(champsim::to_underlying(handle_pkt.type)), current_time.time_since_epoch() / clock_period);
+    // fmt::print("[{}][REQ][SERVICE_HIT] instr_id: {} address: {} v_address: {} type: {} cycle: {}\n", NAME, handle_pkt.instr_id, handle_pkt.address,
+    //            handle_pkt.v_address, access_type_names.at(champsim::to_underlying(handle_pkt.type)), current_time.time_since_epoch() / clock_period);
 
     sim_stats.hits.increment(std::pair{handle_pkt.type, handle_pkt.cpu});
 
@@ -419,9 +419,9 @@ auto CACHE::initiate_tag_check(champsim::channel* ul)
     CACHE::tag_lookup_type retval{entry};
     retval.event_cycle = time;
 
-    fmt::print("[{}][REQ][ADMIT] instr_id: {} address: {} v_address: {} type: {} translated: {} src: {} cycle: {}\n", this->NAME, retval.instr_id,
-               retval.address, retval.v_address, access_type_names.at(champsim::to_underlying(retval.type)), retval.is_translated,
-               UpdateRequest ? "UPPER" : "INTERNAL/STASH", this->current_time.time_since_epoch() / this->clock_period);
+    // fmt::print("[{}][REQ][ADMIT] instr_id: {} address: {} v_address: {} type: {} translated: {} src: {} cycle: {}\n", this->NAME, retval.instr_id,
+    //            retval.address, retval.v_address, access_type_names.at(champsim::to_underlying(retval.type)), retval.is_translated,
+    //            UpdateRequest ? "UPPER" : "INTERNAL/STASH", this->current_time.time_since_epoch() / this->clock_period);
 
     if constexpr (UpdateRequest) {
       if (entry.response_requested) {
@@ -544,16 +544,16 @@ long CACHE::operate()
                            [is_ready, is_translated](const auto& pkt) { return is_ready(pkt) && is_translated(pkt); });
   auto hits_end = std::stable_partition(tag_check_ready_begin, tag_check_ready_end, [this](const auto& pkt) {
     auto hit = this->try_hit(pkt);
-    fmt::print("[{}][REQ][TAG_CHECK] instr_id: {} address: {} v_address: {} type: {} result: {} cycle: {}\n", NAME, pkt.instr_id, pkt.address,
-               pkt.v_address, access_type_names.at(champsim::to_underlying(pkt.type)), hit ? "HIT" : "MISS",
-               current_time.time_since_epoch() / clock_period);
+    // fmt::print("[{}][REQ][TAG_CHECK] instr_id: {} address: {} v_address: {} type: {} result: {} cycle: {}\n", NAME, pkt.instr_id, pkt.address,
+              //  pkt.v_address, access_type_names.at(champsim::to_underlying(pkt.type)), hit ? "HIT" : "MISS",
+              //  current_time.time_since_epoch() / clock_period);
     return hit;
   });
   auto finish_tag_check_end = std::stable_partition(hits_end, tag_check_ready_end, [do_handle_miss, this](const auto& pkt) {
     auto handled = do_handle_miss(pkt);
-    fmt::print("[{}][REQ][MISS_PATH] instr_id: {} address: {} v_address: {} type: {} handled: {} cycle: {}\n", NAME, pkt.instr_id, pkt.address,
-               pkt.v_address, access_type_names.at(champsim::to_underlying(pkt.type)), handled,
-               current_time.time_since_epoch() / clock_period);
+    // fmt::print("[{}][REQ][MISS_PATH] instr_id: {} address: {} v_address: {} type: {} handled: {} cycle: {}\n", NAME, pkt.instr_id, pkt.address,
+    //            pkt.v_address, access_type_names.at(champsim::to_underlying(pkt.type)), handled,
+    //            current_time.time_since_epoch() / clock_period);
     return handled;
   });
   tag_check_bw.consume(std::distance(tag_check_ready_begin, finish_tag_check_end));
@@ -655,8 +655,8 @@ bool CACHE::prefetch_line(uint64_t /*deprecated*/, uint64_t /*deprecated*/, uint
 
 void CACHE::finish_packet(const response_type& packet)
 {
-  fmt::print("[{}][REQ][LOWER_RETURN] address: {} v_address: {} cycle: {}\n", NAME, packet.address, packet.v_address,
-             current_time.time_since_epoch() / clock_period);
+  // fmt::print("[{}][REQ][LOWER_RETURN] address: {} v_address: {} cycle: {}\n", NAME, packet.address, packet.v_address,
+  //            current_time.time_since_epoch() / clock_period);
 
   // check MSHR information
   auto mshr_entry = std::find_if(std::begin(MSHR), std::end(MSHR), matches_address(packet.address));
@@ -731,8 +731,8 @@ void CACHE::issue_translation(tag_lookup_type& q_entry) const
     q_entry.translate_issued = lower_translate->add_rq(fwd_pkt);
     if constexpr (champsim::debug_print) {
       if (q_entry.translate_issued) {
-        fmt::print("[TRANSLATE] do_issue_translation instr_id: {} paddr: {} vaddr: {} type: {}\n", q_entry.instr_id, q_entry.address, q_entry.v_address,
-                   access_type_names.at(champsim::to_underlying(q_entry.type)));
+        // fmt::print("[TRANSLATE] do_issue_translation instr_id: {} paddr: {} vaddr: {} type: {}\n", q_entry.instr_id, q_entry.address, q_entry.v_address,
+        //            access_type_names.at(champsim::to_underlying(q_entry.type)));
       }
     }
   }
