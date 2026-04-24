@@ -105,6 +105,8 @@ public:
 
     champsim::chrono::clock::time_point time_enqueued;
 
+    bool bypass = true;
+
     std::vector<uint64_t> instr_depend_on_me{};
     std::vector<std::deque<response_type>*> to_return{};
 
@@ -117,6 +119,9 @@ private:
   bool handle_fill(const mshr_type& fill_mshr);
   bool handle_miss(const tag_lookup_type& handle_pkt);
   bool handle_write(const tag_lookup_type& handle_pkt);
+
+  bool should_bypass_request(const tag_lookup_type& handle_pkt);
+  bool should_bypass_fill(const mshr_type& fill_mshr);
   void finish_packet(const response_type& packet);
   void finish_translation(const response_type& packet);
 
@@ -172,6 +177,8 @@ public:
   bool match_offset_bits;
   bool virtual_prefetch;
   std::vector<access_type> pref_activate_mask;
+
+  double bypass_probability = 0.7;
 
   using stats_type = cache_stats;
 

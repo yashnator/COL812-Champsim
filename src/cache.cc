@@ -21,6 +21,7 @@
 #include <cmath>
 #include <iomanip>
 #include <numeric>
+#include <random>
 #include <fmt/core.h>
 
 #include "bandwidth.h"
@@ -126,6 +127,8 @@ CACHE::mshr_type CACHE::mshr_type::merge(mshr_type predecessor, mshr_type succes
 
   mshr_type retval{(successor.type == access_type::PREFETCH) ? predecessor : successor};
 
+  retval.bypass = predecessor.bypass || successor.bypass;
+
   // set the time enqueued to the predecessor unless its a demand into prefetch, in which case we use the successor
   retval.time_enqueued =
       ((successor.type != access_type::PREFETCH && predecessor.type == access_type::PREFETCH)) ? successor.time_enqueued : predecessor.time_enqueued;
@@ -176,9 +179,32 @@ champsim::address CACHE::module_address(const T& element) const
   return champsim::address{address.slice_upper(match_offset_bits ? champsim::data::bits{} : OFFSET_BITS)};
 }
 
-std::size_t CACHE::get_bank(champsim::address address) const
+bool CACHE::should_bypass_request(const tag_lookup_type& handle_pkt)
 {
-  return address.slice_upper(OFFSET_BITS).to<std::size_t>() % NUM_BANKS;
+  if (bypass_probability <= 0.0)
+    return false;
+  if (handle_pkt.type == access_type::WRITE)
+    return false;
+
+  static thread_local std::mt19937 gen{std::random_device{}()};
+  std::uniform_real_distribution<double> dist{0.0, 1.0};
+  const double roll = dist(gen);
+  const bool bypass = roll < bypass_probability;
+
+  if constexpr (champsim::debug_print) {
+    fmt::print("[{}] [BYPASS 1/3 DECISION] cache: '{}' | instr_id: {} address: {} type: {} | roll: {:.3f} {} threshold: {:.3f} → {} | cycle: {}\n", NAME,
+               NAME, handle_pkt.instr_id, handle_pkt.address, access_type_names.at(champsim::to_underlying(handle_pkt.type)), roll,
+               bypass ? "<" : ">=", bypass_probability, bypass ? "BYPASS" : "no bypass",
+               current_time.time_since_epoch() / clock_period);
+  }
+
+  return bypass;
+}
+
+bool CACHE::should_bypass_fill(const mshr_type& fill_mshr)
+{
+  (void)fill_mshr;
+  return false;
 }
 
 bool CACHE::handle_fill(const mshr_type& fill_mshr)
@@ -241,21 +267,38 @@ bool CACHE::handle_fill(const mshr_type& fill_mshr)
     evicting_address = module_address(*way);
   }
 
-  auto metadata_thru = impl_prefetcher_cache_fill(module_address(fill_mshr), get_set_index(fill_mshr.address), way_idx,
-                                                  (fill_mshr.type == access_type::PREFETCH), evicting_address, fill_mshr.data_promise->pf_metadata);
-  impl_replacement_cache_fill(fill_mshr.cpu, get_set_index(fill_mshr.address), way_idx, module_address(fill_mshr), fill_mshr.ip, evicting_address,
-                              fill_mshr.type);
+  // Bypass: skip caching and prefetcher/replacement updates, but still return data to requester
+  const bool fill_bypassed = fill_mshr.bypass || should_bypass_fill(fill_mshr);
+  if (fill_bypassed && !fill_mshr.bypass) {
+    ++sim_stats.bypass_at_fill;
+  }
 
-  if (way != set_end) {
-    if (way->valid && way->prefetch) {
-      ++sim_stats.pf_useless;
+  uint32_t metadata_thru = fill_mshr.data_promise->pf_metadata;
+  if (!fill_bypassed) {
+    metadata_thru = impl_prefetcher_cache_fill(module_address(fill_mshr), get_set_index(fill_mshr.address), way_idx,
+                                               (fill_mshr.type == access_type::PREFETCH), evicting_address, fill_mshr.data_promise->pf_metadata);
+    impl_replacement_cache_fill(fill_mshr.cpu, get_set_index(fill_mshr.address), way_idx, module_address(fill_mshr), fill_mshr.ip, evicting_address,
+                                fill_mshr.type);
+
+    if (way != set_end) {
+      if (way->valid && way->prefetch) {
+        ++sim_stats.pf_useless;
+      }
+
+      if (fill_mshr.type == access_type::PREFETCH) {
+        ++sim_stats.pf_fill;
+      }
+
+      *way = fill_block(fill_mshr, metadata_thru);
     }
-
-    if (fill_mshr.type == access_type::PREFETCH) {
-      ++sim_stats.pf_fill;
+  } else {
+    if constexpr (champsim::debug_print) {
+      fmt::print("[{}] [BYPASS 3/3 FILL] cache: '{}' | instr_id: {} address: {} type: {} | data returned from lower level, NOT written to '{}' (bypass reason: {}) | data forwarded to {} requester(s) | cycle: {}\n",
+                 NAME, NAME, fill_mshr.instr_id, fill_mshr.address,
+                 access_type_names.at(champsim::to_underlying(fill_mshr.type)),
+                 NAME, fill_mshr.bypass ? "miss-time decision" : "fill-time decision",
+                 fill_mshr.to_return.size(), current_time.time_since_epoch() / clock_period);
     }
-
-    *way = fill_block(fill_mshr, metadata_thru);
   }
 
   // COLLECT STATS
@@ -403,7 +446,17 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
 
     // Allocate an MSHR
     if (mshr_pkt.second.response_requested) {
-      MSHR.emplace_back(std::move(mshr_pkt.first));
+      auto& new_entry = MSHR.emplace_back(std::move(mshr_pkt.first));
+      if (should_bypass_request(handle_pkt)) {
+        new_entry.bypass = true;
+        ++sim_stats.bypass_at_miss;
+        if constexpr (champsim::debug_print) {
+          fmt::print("[{}] [BYPASS 2/3 QUEUED] cache: '{}' | instr_id: {} address: {} type: {} | MSHR allocated with bypass=true, request forwarded downstream — fill will be SKIPPED on return | MSHR occupancy: {}/{} | cycle: {}\n",
+                     NAME, NAME, handle_pkt.instr_id, handle_pkt.address,
+                     access_type_names.at(champsim::to_underlying(handle_pkt.type)),
+                     MSHR.size(), MSHR_SIZE, current_time.time_since_epoch() / clock_period);
+        }
+      }
     }
   }
 
