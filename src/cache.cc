@@ -650,6 +650,11 @@ uint64_t CACHE::get_set(uint64_t address) const { return static_cast<uint64_t>(g
 
 long CACHE::get_set_index(champsim::address address) const { return address.slice(champsim::dynamic_extent{OFFSET_BITS, champsim::lg2(NUM_SET)}).to<long>(); }
 
+std::size_t CACHE::get_bank(champsim::address address) const
+{
+  return address.slice(champsim::dynamic_extent{OFFSET_BITS, champsim::lg2(NUM_BANKS)}).to<std::size_t>();
+}
+
 template <typename It>
 std::pair<It, It> get_span(It anchor, typename std::iterator_traits<It>::difference_type set_idx, typename std::iterator_traits<It>::difference_type num_way)
 {
