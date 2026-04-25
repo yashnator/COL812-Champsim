@@ -313,13 +313,35 @@ def decorate_queues(caches, ptws, pmem):
 def get_queue_info(ul_pairs, decoration):
     return [decoration.get(ll) for ll,_ in ul_pairs]
 
-def get_instantiation_lines(cores, caches, ptws, pmem, vmem, build_id):
+def get_instantiation_lines(cores, caches, ptws, pmem, vmem, build_id, num_llc_slices=1):
     '''
     Generate the lines for a C++ file that instantiates a configuration.
     '''
     classname = f'champsim::configured::generated_environment<0x{build_id}>'
+
+    router_needed = num_llc_slices > 1
+    slice_caches = []
+
+    if router_needed:
+        llc_cache = next((c for c in caches if c['name'] == 'LLC'), None)
+        if llc_cache is not None:
+            for i in range(num_llc_slices):
+                sc = {k: v for k, v in llc_cache.items() if k != 'num_slices'}
+                sc['name'] = f'LLC_Slice_{i}'
+                slice_caches.append(sc)
+            caches = tuple(slice_caches) + tuple(c for c in caches if c['name'] != 'LLC')
+
     ul_pairs = get_upper_levels(cores, caches, ptws)
-    queues = get_queue_info(ul_pairs, decorate_queues(caches, ptws, pmem))
+
+    if router_needed and slice_caches:
+        router_slice_pairs = [(f'LLC_Slice_{i}', 'LLCRouter') for i in range(num_llc_slices)]
+        ul_pairs = ul_pairs + router_slice_pairs
+        base_decoration = decorate_queues(caches, ptws, pmem)
+        decoration = util.chain({'LLC': cache_queue_defaults(slice_caches[0])}, base_decoration)
+    else:
+        decoration = decorate_queues(caches, ptws, pmem)
+
+    queues = get_queue_info(ul_pairs, decoration)
 
     datas = itertools.filterfalse(operator.methodcaller('get', 'legacy', False), itertools.chain(
         *(c['_branch_predictor_data'] for c in cores),
@@ -382,6 +404,19 @@ def get_instantiation_lines(cores, caches, ptws, pmem, vmem, build_id):
         '}'
     )
 
+    if router_needed and slice_caches:
+        router_input_pair = next(p for p in ul_pairs if p[0] == 'LLC' and p[1] != 'LLCRouter')
+        router_input_idx = ul_pairs.index(router_input_pair)
+        router_slice_idxs = [ul_pairs.index((f'LLC_Slice_{i}', 'LLCRouter')) for i in range(num_llc_slices)]
+        slice_ptrs = ', '.join(f'&channels.at({idx})' for idx in router_slice_idxs)
+        router_offset_bits = slice_caches[0].get('_offset_bits', 'champsim::lg2(BLOCK_SIZE)')
+        router_clock = int(1000000 / slice_caches[0]['frequency']) if 'frequency' in slice_caches[0] else 250
+        router_instantiation_body = (
+            f'llc_router{{&channels.at({router_input_idx}), {{{slice_ptrs}}}, champsim::data::bits{{{router_offset_bits}}}, champsim::chrono::picoseconds{{{router_clock}}}}},',
+        )
+    else:
+        router_instantiation_body = ()
+
     yield f'champsim::configured::generated_environment<0x{build_id}>::generated_environment() :'
     yield from itertools.chain(
     )
@@ -390,6 +425,7 @@ def get_instantiation_lines(cores, caches, ptws, pmem, vmem, build_id):
     yield from vmem_instantiation_body
     yield from ptw_instantiation_body
     yield from cache_instantiation_body
+    yield from router_instantiation_body
     yield from core_instantiation_body
     yield '{'
     yield '}'
@@ -404,25 +440,34 @@ def get_instantiation_lines(cores, caches, ptws, pmem, vmem, build_id):
     yield from get_ref_vector_function('PageTableWalker', f'{classname}::ptw_view', 'ptws')
     yield ''
 
-    yield from cxx.function(f'{classname}::operable_view', (
+    operable_body = [
         'std::vector<std::reference_wrapper<champsim::operable>> retval{};',
         'auto make_ref = [](auto& x){ return std::ref<champsim::operable>(x); };',
         'std::transform(std::begin(cores), std::end(cores), std::back_inserter(retval), make_ref);',
         'std::transform(std::begin(caches), std::end(caches), std::back_inserter(retval), make_ref);',
         'std::transform(std::begin(ptws), std::end(ptws), std::back_inserter(retval), make_ref);',
+    ]
+    if router_needed:
+        operable_body.append('retval.push_back(std::ref<champsim::operable>(llc_router));')
+    operable_body += [
         'retval.push_back(std::ref<champsim::operable>(DRAM));',
         'return retval;'
-    ), rtype='std::vector<std::reference_wrapper<champsim::operable>>')
+    ]
+    yield from cxx.function(f'{classname}::operable_view', operable_body,
+                             rtype='std::vector<std::reference_wrapper<champsim::operable>>')
     yield ''
 
     yield from cxx.function(f'{classname}::dram_view', [f'return {pmem["name"]};'], rtype='MEMORY_CONTROLLER&')
     yield ''
 
-def get_instantiation_header(num_cpus, env, build_id):
+def get_instantiation_header(num_cpus, env, build_id, num_llc_slices=1):
+    if num_llc_slices > 1:
+        yield '#include "llc_router.h"'
     yield '#include "environment.h"'
     yield '#include "vmem.h"'
     yield '#include <forward_list>'
     yield 'template <>'
+    router_member = ('LLCRouter llc_router;',) if num_llc_slices > 1 else ()
     struct_body = (
         'private:',
         'std::vector<champsim::channel> channels;',
@@ -430,6 +475,7 @@ def get_instantiation_header(num_cpus, env, build_id):
         'VirtualMemory vmem;',
         'std::forward_list<PageTableWalker> ptws;',
         'std::forward_list<CACHE> caches;',
+        *router_member,
         'std::forward_list<O3_CPU> cores;',
 
         'public:',

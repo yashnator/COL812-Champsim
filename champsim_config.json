@@ -142,6 +142,7 @@
   },
 
   "LLC": {
+    "num_slices": 2,
     "frequency": 4000,
     "sets": 2048,
     "ways": 16,

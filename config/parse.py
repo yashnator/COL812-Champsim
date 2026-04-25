@@ -251,6 +251,9 @@ class NormalizedConfiguration:
         # Read LLC from the configuration file
         if 'LLC' in config_file:
             self.caches.update(LLC={'name': 'LLC', **config_file['LLC']})
+            self.num_llc_slices = int(config_file['LLC'].get('num_slices', 1))
+        else:
+            self.num_llc_slices = 1
 
         if verbose:
             print('P: caches', list(self.caches.keys()))
@@ -304,6 +307,7 @@ class NormalizedConfiguration:
         self.pmem = util.chain(self.pmem, rhs.pmem)
         self.vmem = util.chain(self.vmem, rhs.vmem)
         self.root = util.chain(self.root, rhs.root)
+        self.num_llc_slices = max(self.num_llc_slices, rhs.num_llc_slices)
 
     def apply_defaults_in(self, branch_context, btb_context, prefetcher_context, replacement_context, verbose=False):
         ''' Apply defaults and produce a result suitible for writing the generated files. '''
@@ -434,7 +438,8 @@ class NormalizedConfiguration:
             'caches': tuple(caches.values()),
             'ptws': tuple(ptws.values()),
             'pmem': pmem,
-            'vmem': vmem
+            'vmem': vmem,
+            'num_llc_slices': self.num_llc_slices
         }
         module_info = {
             'repl': util.combine_named(*(c['_replacement_data'] for c in caches.values()), replacement_context.find_all()),
