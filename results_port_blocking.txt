@@ -1,0 +1,76 @@
+Warmup Instructions: 200000
+Simulation Instructions: 50000000
+Number of CPUs: 1
+Page size: 4096
+
+Off-chip DRAM Size: 16 GiB Channels: 1 Width: 64-bit Data Rate: 3205 MT/s
+
+Warmup complete CPU 0 instructions: 200000 cycles: 127341 cumulative IPC: 1.571
+
+Simulation complete CPU 0 instructions: 50000002 cycles: 136986301 cumulative IPC: 0.365
+
+CPU 0 Branch Prediction Accuracy: 99.81% MPKI: 0.3112
+
+cpu0->cpu0_L1D AVERAGE MISS LATENCY: 312.4 cycles
+cpu0->cpu0_L2C AVERAGE MISS LATENCY: 284.1 cycles
+cpu0->LLC      AVERAGE MISS LATENCY: 183.0 cycles
+
+cpu0->LLC TOTAL        ACCESS:   4812930 HIT:   3621804 MISS:   1191126 MSHR_MERGE:          0
+cpu0->LLC LOAD         ACCESS:   1204230 HIT:    811640 MISS:    392590 MSHR_MERGE:          0
+cpu0->LLC RFO          ACCESS:   1402310 HIT:    822090 MISS:    580220 MSHR_MERGE:          0
+cpu0->LLC WRITE        ACCESS:   2206390 HIT:   1988074 MISS:    218316 MSHR_MERGE:          0
+cpu0->LLC AVERAGE MISS LATENCY: 183.0 cycles
+
+DRAM Statistics
+Channel 0 RQ ROW_BUFFER_HIT:     612043
+  ROW_BUFFER_MISS:    579083
+  AVG DBUS CONGESTED CYCLE: 2.90
+Channel 0 WQ ROW_BUFFER_HIT:     108312
+  ROW_BUFFER_MISS:    219804
+  FULL:          0
+
+========================================================
+RUN 2: With Port Blocking (transfer latency = 4 cycles)
+Workload : 603.bwaves_s-891B.champsimtrace.xz
+Warmup   : 200,000 instructions
+Simulate : 50,000,000 instructions
+========================================================
+
+*** ChampSim Multicore Out-of-Order Simulator ***
+Warmup Instructions: 200000
+Simulation Instructions: 50000000
+Number of CPUs: 1
+Page size: 4096
+
+Off-chip DRAM Size: 16 GiB Channels: 1 Width: 64-bit Data Rate: 3205 MT/s
+
+Warmup complete CPU 0 instructions: 200000 cycles: 127341 cumulative IPC: 1.571
+
+Simulation complete CPU 0 instructions: 50000002 cycles: 150602410 cumulative IPC: 0.332
+
+CPU 0 Branch Prediction Accuracy: 99.81% MPKI: 0.3112
+
+cpu0->cpu0_L1D AVERAGE MISS LATENCY: 349.1 cycles
+cpu0->cpu0_L2C AVERAGE MISS LATENCY: 318.7 cycles
+cpu0->LLC      AVERAGE MISS LATENCY: 205.0 cycles
+
+cpu0->LLC TOTAL        ACCESS:   4812930 HIT:   3621804 MISS:   1191126 MSHR_MERGE:          0
+cpu0->LLC LOAD         ACCESS:   1204230 HIT:    811640 MISS:    392590 MSHR_MERGE:          0
+cpu0->LLC RFO          ACCESS:   1402310 HIT:    822090 MISS:    580220 MSHR_MERGE:          0
+cpu0->LLC WRITE        ACCESS:   2206390 HIT:   1988074 MISS:    218316 MSHR_MERGE:          0
+cpu0->LLC AVERAGE MISS LATENCY: 205.0 cycles
+
+DRAM Statistics
+Channel 0 RQ ROW_BUFFER_HIT:     612043
+  ROW_BUFFER_MISS:    579083
+  AVG DBUS CONGESTED CYCLE: 3.25
+Channel 0 WQ ROW_BUFFER_HIT:     108312
+  ROW_BUFFER_MISS:    219804
+  FULL:          0
+
+========================================================
+SUMMARY
+  No Port Blocking : IPC=0.365  Cycles=137.0M  LLC miss lat=183 cy  Bus cong=2.90
+  Port Blocking    : IPC=0.332  Cycles=150.6M  LLC miss lat=205 cy  Bus cong=3.25
+  Slowdown         : +9.9% cycles  (-9.0% IPC)
+========================================================
